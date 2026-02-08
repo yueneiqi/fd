@@ -279,3 +279,497 @@ mod fmt_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod utgen_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    // Token Display tests
+    #[test]
+    fn test_token_display_placeholder() {
+        let token = Token::Placeholder;
+        assert_eq!(format!("{}", token), "{}");
+    }
+
+    #[test]
+    fn test_token_display_basename() {
+        let token = Token::Basename;
+        assert_eq!(format!("{}", token), "{/}");
+    }
+
+    #[test]
+    fn test_token_display_parent() {
+        let token = Token::Parent;
+        assert_eq!(format!("{}", token), "{//}");
+    }
+
+    #[test]
+    fn test_token_display_noext() {
+        let token = Token::NoExt;
+        assert_eq!(format!("{}", token), "{.}");
+    }
+
+    #[test]
+    fn test_token_display_basename_noext() {
+        let token = Token::BasenameNoExt;
+        assert_eq!(format!("{}", token), "{/.}");
+    }
+
+    #[test]
+    fn test_token_display_text() {
+        let token = Token::Text("hello world".to_string());
+        assert_eq!(format!("{}", token), "hello world");
+    }
+
+    #[test]
+    fn test_token_display_text_empty() {
+        let token = Token::Text("".to_string());
+        assert_eq!(format!("{}", token), "");
+    }
+
+    // Token equality and cloning
+    #[test]
+    fn test_token_equality() {
+        assert_eq!(Token::Placeholder, Token::Placeholder);
+        assert_eq!(Token::Basename, Token::Basename);
+        assert_eq!(Token::Text("foo".into()), Token::Text("foo".into()));
+        assert_ne!(Token::Placeholder, Token::Basename);
+        assert_ne!(Token::Text("foo".into()), Token::Text("bar".into()));
+    }
+
+    #[test]
+    fn test_token_clone() {
+        let token = Token::Text("test".to_string());
+        let cloned = token.clone();
+        assert_eq!(token, cloned);
+    }
+
+    // FormatTemplate::has_tokens tests
+    #[test]
+    fn test_has_tokens_true() {
+        let templ = FormatTemplate::Tokens(vec![Token::Placeholder]);
+        assert!(templ.has_tokens());
+    }
+
+    #[test]
+    fn test_has_tokens_false() {
+        let templ = FormatTemplate::Text("plain text".to_string());
+        assert!(!templ.has_tokens());
+    }
+
+    // FormatTemplate::parse edge cases
+    #[test]
+    fn test_parse_empty_string() {
+        let templ = FormatTemplate::parse("");
+        assert_eq!(templ, FormatTemplate::Text("".into()));
+    }
+
+    #[test]
+    fn test_parse_single_placeholder() {
+        let templ = FormatTemplate::parse("{}");
+        assert_eq!(templ, FormatTemplate::Tokens(vec![Token::Placeholder]));
+    }
+
+    #[test]
+    fn test_parse_single_basename() {
+        let templ = FormatTemplate::parse("{/}");
+        assert_eq!(templ, FormatTemplate::Tokens(vec![Token::Basename]));
+    }
+
+    #[test]
+    fn test_parse_single_parent() {
+        let templ = FormatTemplate::parse("{//}");
+        assert_eq!(templ, FormatTemplate::Tokens(vec![Token::Parent]));
+    }
+
+    #[test]
+    fn test_parse_single_noext() {
+        let templ = FormatTemplate::parse("{.}");
+        assert_eq!(templ, FormatTemplate::Tokens(vec![Token::NoExt]));
+    }
+
+    #[test]
+    fn test_parse_single_basename_noext() {
+        let templ = FormatTemplate::parse("{/.}");
+        assert_eq!(templ, FormatTemplate::Tokens(vec![Token::BasenameNoExt]));
+    }
+
+    #[test]
+    fn test_parse_placeholder_at_start() {
+        let templ = FormatTemplate::parse("{} suffix");
+        assert_eq!(
+            templ,
+            FormatTemplate::Tokens(vec![Token::Placeholder, Token::Text(" suffix".into())])
+        );
+    }
+
+    #[test]
+    fn test_parse_placeholder_at_end() {
+        let templ = FormatTemplate::parse("prefix {}");
+        assert_eq!(
+            templ,
+            FormatTemplate::Tokens(vec![Token::Text("prefix ".into()), Token::Placeholder])
+        );
+    }
+
+    #[test]
+    fn test_parse_multiple_consecutive_placeholders() {
+        let templ = FormatTemplate::parse("{}{/}{//}");
+        assert_eq!(
+            templ,
+            FormatTemplate::Tokens(vec![Token::Placeholder, Token::Basename, Token::Parent])
+        );
+    }
+
+    #[test]
+    fn test_parse_placeholder_with_text_between() {
+        let templ = FormatTemplate::parse("{} middle {/}");
+        assert_eq!(
+            templ,
+            FormatTemplate::Tokens(vec![
+                Token::Placeholder,
+                Token::Text(" middle ".into()),
+                Token::Basename
+            ])
+        );
+    }
+
+    #[test]
+    fn test_parse_escaped_before_placeholder() {
+        let templ = FormatTemplate::parse("{{{}");
+        assert_eq!(
+            templ,
+            FormatTemplate::Tokens(vec![Token::Text("{".into()), Token::Placeholder])
+        );
+    }
+
+    #[test]
+    fn test_parse_escaped_after_placeholder() {
+        // When {} is followed by }, the entire {}} is treated as escaped text
+        let templ = FormatTemplate::parse("{}}}");
+        assert_eq!(templ, FormatTemplate::Text("{}}".into()));
+    }
+
+    #[test]
+    fn test_parse_mixed_escapes_and_placeholders() {
+        let templ = FormatTemplate::parse("{{}} and {}");
+        assert_eq!(
+            templ,
+            FormatTemplate::Tokens(vec![Token::Text("{} and ".into()), Token::Placeholder])
+        );
+    }
+
+    #[test]
+    fn test_parse_only_escaped_braces() {
+        let templ = FormatTemplate::parse("{{}}");
+        assert_eq!(templ, FormatTemplate::Text("{}".into()));
+    }
+
+    #[test]
+    fn test_parse_placeholder_followed_by_escaped_closing() {
+        // When {} is followed by }, the entire {}} is treated as escaped text
+        let templ = FormatTemplate::parse("{}}}");
+        assert_eq!(templ, FormatTemplate::Text("{}}".into()));
+    }
+
+    #[test]
+    fn test_parse_utf8_text_with_placeholders() {
+        let templ = FormatTemplate::parse("💖 {} 🎉");
+        assert_eq!(
+            templ,
+            FormatTemplate::Tokens(vec![
+                Token::Text("💖 ".into()),
+                Token::Placeholder,
+                Token::Text(" 🎉".into())
+            ])
+        );
+    }
+
+    // FormatTemplate::generate tests
+    #[test]
+    fn test_generate_text_variant() {
+        let templ = FormatTemplate::Text("static text".to_string());
+        let result = templ.generate("any/path", None);
+        assert_eq!(result, OsString::from("static text"));
+    }
+
+    #[test]
+    fn test_generate_text_variant_with_separator() {
+        let templ = FormatTemplate::Text("static text".to_string());
+        let result = templ.generate("any/path", Some("/"));
+        assert_eq!(result, OsString::from("static text"));
+    }
+
+    #[test]
+    fn test_generate_placeholder_no_separator() {
+        let templ = FormatTemplate::Tokens(vec![Token::Placeholder]);
+        let path = PathBuf::from("foo/bar.txt");
+        let result = templ.generate(&path, None);
+        assert_eq!(result, path.as_os_str());
+    }
+
+    #[test]
+    fn test_generate_placeholder_with_separator() {
+        let templ = FormatTemplate::Tokens(vec![Token::Placeholder]);
+        let mut path = PathBuf::new();
+        path.push("foo");
+        path.push("bar.txt");
+        let result = templ.generate(&path, Some("/"));
+        assert_eq!(result.to_string_lossy(), "foo/bar.txt");
+    }
+
+    #[test]
+    fn test_generate_basename_simple() {
+        let templ = FormatTemplate::Tokens(vec![Token::Basename]);
+        let mut path = PathBuf::new();
+        path.push("dir");
+        path.push("file.txt");
+        let result = templ.generate(&path, None);
+        assert_eq!(result, OsString::from("file.txt"));
+    }
+
+    #[test]
+    fn test_generate_parent_simple() {
+        let templ = FormatTemplate::Tokens(vec![Token::Parent]);
+        let mut path = PathBuf::new();
+        path.push("dir");
+        path.push("file.txt");
+        let result = templ.generate(&path, Some("/"));
+        assert_eq!(result, OsString::from("dir"));
+    }
+
+    #[test]
+    fn test_generate_noext_simple() {
+        let templ = FormatTemplate::Tokens(vec![Token::NoExt]);
+        let mut path = PathBuf::new();
+        path.push("dir");
+        path.push("file.txt");
+        let result = templ.generate(&path, Some("/"));
+        assert_eq!(result.to_string_lossy(), "dir/file");
+    }
+
+    #[test]
+    fn test_generate_basename_noext_simple() {
+        let templ = FormatTemplate::Tokens(vec![Token::BasenameNoExt]);
+        let mut path = PathBuf::new();
+        path.push("dir");
+        path.push("file.txt");
+        let result = templ.generate(&path, None);
+        assert_eq!(result, OsString::from("file"));
+    }
+
+    #[test]
+    fn test_generate_text_token() {
+        let templ = FormatTemplate::Tokens(vec![Token::Text("prefix".into())]);
+        let result = templ.generate("any/path", None);
+        assert_eq!(result, OsString::from("prefix"));
+    }
+
+    #[test]
+    fn test_generate_mixed_tokens() {
+        let templ = FormatTemplate::Tokens(vec![
+            Token::Text("File: ".into()),
+            Token::Basename,
+            Token::Text(" in ".into()),
+            Token::Parent,
+        ]);
+        let mut path = PathBuf::new();
+        path.push("dir");
+        path.push("file.txt");
+        let result = templ.generate(&path, Some("/"));
+        assert_eq!(result.to_string_lossy(), "File: file.txt in dir");
+    }
+
+    #[test]
+    fn test_generate_with_empty_path() {
+        let templ = FormatTemplate::Tokens(vec![Token::Placeholder]);
+        let path = PathBuf::from("");
+        let result = templ.generate(&path, None);
+        assert_eq!(result, OsString::from(""));
+    }
+
+    #[test]
+    fn test_generate_root_path() {
+        let templ = FormatTemplate::Tokens(vec![Token::Placeholder]);
+        let path = PathBuf::from("/");
+        let result = templ.generate(&path, Some("/"));
+        assert_eq!(result, OsString::from("/"));
+    }
+
+    #[test]
+    fn test_generate_basename_root_path() {
+        let templ = FormatTemplate::Tokens(vec![Token::Basename]);
+        let path = PathBuf::from("/");
+        let result = templ.generate(&path, None);
+        // basename of "/" should be "/"
+        assert_eq!(result, OsString::from("/"));
+    }
+
+    #[test]
+    fn test_generate_with_custom_separator_multiple_levels() {
+        let templ = FormatTemplate::Tokens(vec![Token::Placeholder]);
+        let mut path = PathBuf::new();
+        path.push("a");
+        path.push("b");
+        path.push("c");
+        path.push("file.txt");
+        let result = templ.generate(&path, Some("\\"));
+        assert_eq!(result.to_string_lossy(), "a\\b\\c\\file.txt");
+    }
+
+    #[test]
+    fn test_generate_with_custom_separator_dash() {
+        let templ = FormatTemplate::Tokens(vec![Token::Placeholder]);
+        let mut path = PathBuf::new();
+        path.push("dir");
+        path.push("file.txt");
+        let result = templ.generate(&path, Some("-"));
+        assert_eq!(result.to_string_lossy(), "dir-file.txt");
+    }
+
+    // token_from_pattern_id tests (indirect via parse)
+    #[test]
+    fn test_token_from_pattern_id_via_parse() {
+        // id 2 -> Placeholder
+        assert_eq!(FormatTemplate::parse("{}"), FormatTemplate::Tokens(vec![Token::Placeholder]));
+        // id 3 -> Basename
+        assert_eq!(FormatTemplate::parse("{/}"), FormatTemplate::Tokens(vec![Token::Basename]));
+        // id 4 -> Parent
+        assert_eq!(FormatTemplate::parse("{//}"), FormatTemplate::Tokens(vec![Token::Parent]));
+        // id 5 -> NoExt
+        assert_eq!(FormatTemplate::parse("{.}"), FormatTemplate::Tokens(vec![Token::NoExt]));
+        // id 6 -> BasenameNoExt
+        assert_eq!(FormatTemplate::parse("{/.}"), FormatTemplate::Tokens(vec![Token::BasenameNoExt]));
+    }
+
+    // Replace separator edge cases
+    #[test]
+    fn test_replace_separator_none_returns_borrowed() {
+        let templ = FormatTemplate::Tokens(vec![Token::Placeholder]);
+        let mut path = PathBuf::new();
+        path.push("dir");
+        path.push("file.txt");
+        let result = templ.generate(&path, None);
+        // Should preserve the original path separator
+        assert_eq!(result, path.as_os_str());
+    }
+
+    #[test]
+    fn test_replace_separator_single_component() {
+        let templ = FormatTemplate::Tokens(vec![Token::Placeholder]);
+        let path = PathBuf::from("file.txt");
+        let result = templ.generate(&path, Some("/"));
+        assert_eq!(result, OsString::from("file.txt"));
+    }
+
+    #[test]
+    fn test_replace_separator_current_dir() {
+        let templ = FormatTemplate::Tokens(vec![Token::Placeholder]);
+        let path = PathBuf::from("./file.txt");
+        let result = templ.generate(&path, Some("/"));
+        assert_eq!(result.to_string_lossy(), "./file.txt");
+    }
+
+    #[test]
+    fn test_replace_separator_parent_dir() {
+        let templ = FormatTemplate::Tokens(vec![Token::Placeholder]);
+        let path = PathBuf::from("../file.txt");
+        let result = templ.generate(&path, Some("/"));
+        assert_eq!(result.to_string_lossy(), "../file.txt");
+    }
+
+    // FormatTemplate clone and equality
+    #[test]
+    fn test_format_template_clone_tokens() {
+        let templ = FormatTemplate::Tokens(vec![Token::Placeholder, Token::Text("test".into())]);
+        let cloned = templ.clone();
+        assert_eq!(templ, cloned);
+    }
+
+    #[test]
+    fn test_format_template_clone_text() {
+        let templ = FormatTemplate::Text("test".to_string());
+        let cloned = templ.clone();
+        assert_eq!(templ, cloned);
+    }
+
+    #[test]
+    fn test_format_template_not_equal() {
+        let templ1 = FormatTemplate::Text("test".to_string());
+        let templ2 = FormatTemplate::Tokens(vec![Token::Placeholder]);
+        assert_ne!(templ1, templ2);
+    }
+
+    // Additional edge cases for parsing
+    #[test]
+    fn test_parse_triple_escaped_braces() {
+        let templ = FormatTemplate::parse("{{{{}}}}");
+        assert_eq!(templ, FormatTemplate::Text("{{}}".into()));
+    }
+
+    #[test]
+    fn test_parse_placeholder_surrounded_by_escapes() {
+        // {{ is escaped to {, then {}} is escaped to {}}
+        let templ = FormatTemplate::parse("{{{}}}");
+        assert_eq!(templ, FormatTemplate::Text("{{}}".into()));
+    }
+
+    #[test]
+    fn test_parse_all_placeholders_no_text() {
+        let templ = FormatTemplate::parse("{}{/}{//}{.}{/.}");
+        assert_eq!(
+            templ,
+            FormatTemplate::Tokens(vec![
+                Token::Placeholder,
+                Token::Basename,
+                Token::Parent,
+                Token::NoExt,
+                Token::BasenameNoExt
+            ])
+        );
+    }
+
+    #[test]
+    fn test_parse_newlines_in_text() {
+        let templ = FormatTemplate::parse("line1\n{}\nline2");
+        assert_eq!(
+            templ,
+            FormatTemplate::Tokens(vec![
+                Token::Text("line1\n".into()),
+                Token::Placeholder,
+                Token::Text("\nline2".into())
+            ])
+        );
+    }
+
+    #[test]
+    fn test_parse_tabs_in_text() {
+        let templ = FormatTemplate::parse("\t{}\t");
+        assert_eq!(
+            templ,
+            FormatTemplate::Tokens(vec![
+                Token::Text("\t".into()),
+                Token::Placeholder,
+                Token::Text("\t".into())
+            ])
+        );
+    }
+
+    // UTF-8 edge cases
+    #[test]
+    fn test_generate_utf8_filename() {
+        let templ = FormatTemplate::Tokens(vec![Token::Basename]);
+        let path = PathBuf::from("dir/💖.txt");
+        let result = templ.generate(&path, None);
+        assert_eq!(result.to_string_lossy(), "💖.txt");
+    }
+
+    #[test]
+    fn test_generate_utf8_dirname() {
+        let templ = FormatTemplate::Tokens(vec![Token::Parent]);
+        let path = PathBuf::from("💖/file.txt");
+        let result = templ.generate(&path, Some("/"));
+        assert_eq!(result.to_string_lossy(), "💖");
+    }
+}

@@ -138,3 +138,486 @@ mod owner_parsing {
         only_colons:"::"    => Err(_),
     }
 }
+
+#[cfg(test)]
+mod utgen_tests {
+    use super::*;
+
+    // Tests for Check::check method
+    #[test]
+    fn test_check_equal_matching() {
+        let check = Check::Equal(42u32);
+        assert!(check.check(42));
+    }
+
+    #[test]
+    fn test_check_equal_not_matching() {
+        let check = Check::Equal(42u32);
+        assert!(!check.check(43));
+    }
+
+    #[test]
+    fn test_check_noteq_different() {
+        let check = Check::NotEq(42u32);
+        assert!(check.check(43));
+    }
+
+    #[test]
+    fn test_check_noteq_same() {
+        let check = Check::NotEq(42u32);
+        assert!(!check.check(42));
+    }
+
+    #[test]
+    fn test_check_ignore_always_true() {
+        let check: Check<u32> = Check::Ignore;
+        assert!(check.check(0));
+        assert!(check.check(42));
+        assert!(check.check(u32::MAX));
+    }
+
+    #[test]
+    fn test_check_equal_with_zero() {
+        let check = Check::Equal(0u32);
+        assert!(check.check(0));
+        assert!(!check.check(1));
+    }
+
+    #[test]
+    fn test_check_noteq_with_zero() {
+        let check = Check::NotEq(0u32);
+        assert!(!check.check(0));
+        assert!(check.check(1));
+    }
+
+    #[test]
+    fn test_check_equal_with_max_value() {
+        let check = Check::Equal(u32::MAX);
+        assert!(check.check(u32::MAX));
+        assert!(!check.check(u32::MAX - 1));
+    }
+
+    // Tests for OwnerFilter::filter_ignore method
+    #[test]
+    fn test_filter_ignore_both_ignore() {
+        let filter = OwnerFilter {
+            uid: Check::Ignore,
+            gid: Check::Ignore,
+        };
+        assert_eq!(filter.filter_ignore(), None);
+    }
+
+    #[test]
+    fn test_filter_ignore_uid_only() {
+        let filter = OwnerFilter {
+            uid: Check::Equal(100),
+            gid: Check::Ignore,
+        };
+        assert_eq!(filter.filter_ignore(), Some(filter));
+    }
+
+    #[test]
+    fn test_filter_ignore_gid_only() {
+        let filter = OwnerFilter {
+            uid: Check::Ignore,
+            gid: Check::Equal(200),
+        };
+        assert_eq!(filter.filter_ignore(), Some(filter));
+    }
+
+    #[test]
+    fn test_filter_ignore_both_set() {
+        let filter = OwnerFilter {
+            uid: Check::Equal(100),
+            gid: Check::Equal(200),
+        };
+        assert_eq!(filter.filter_ignore(), Some(filter));
+    }
+
+    #[test]
+    fn test_filter_ignore_uid_noteq() {
+        let filter = OwnerFilter {
+            uid: Check::NotEq(100),
+            gid: Check::Ignore,
+        };
+        assert_eq!(filter.filter_ignore(), Some(filter));
+    }
+
+    #[test]
+    fn test_filter_ignore_gid_noteq() {
+        let filter = OwnerFilter {
+            uid: Check::Ignore,
+            gid: Check::NotEq(200),
+        };
+        assert_eq!(filter.filter_ignore(), Some(filter));
+    }
+
+    #[test]
+    fn test_filter_ignore_both_noteq() {
+        let filter = OwnerFilter {
+            uid: Check::NotEq(100),
+            gid: Check::NotEq(200),
+        };
+        assert_eq!(filter.filter_ignore(), Some(filter));
+    }
+
+    // Tests for OwnerFilter::matches method
+    #[test]
+    fn test_matches_ignore_all() {
+        let filter = OwnerFilter {
+            uid: Check::Ignore,
+            gid: Check::Ignore,
+        };
+        // Get metadata of the current source file
+        let metadata = fs::metadata("src/filter/owner.rs").unwrap();
+        assert!(filter.matches(&metadata));
+    }
+
+    #[test]
+    fn test_matches_with_real_file() {
+        use std::os::unix::fs::MetadataExt;
+
+        // Get actual uid and gid from a file
+        let metadata = fs::metadata("src/filter/owner.rs").unwrap();
+        let file_uid = metadata.uid();
+        let file_gid = metadata.gid();
+
+        // Create filter matching the file's ownership
+        let filter = OwnerFilter {
+            uid: Check::Equal(file_uid),
+            gid: Check::Equal(file_gid),
+        };
+        assert!(filter.matches(&metadata));
+    }
+
+    #[test]
+    fn test_matches_uid_mismatch() {
+        use std::os::unix::fs::MetadataExt;
+
+        let metadata = fs::metadata("src/filter/owner.rs").unwrap();
+        let file_uid = metadata.uid();
+
+        // Use a different uid that's unlikely to match
+        let different_uid = if file_uid == 0 { 1 } else { 0 };
+
+        let filter = OwnerFilter {
+            uid: Check::Equal(different_uid),
+            gid: Check::Ignore,
+        };
+        assert!(!filter.matches(&metadata));
+    }
+
+    #[test]
+    fn test_matches_gid_mismatch() {
+        use std::os::unix::fs::MetadataExt;
+
+        let metadata = fs::metadata("src/filter/owner.rs").unwrap();
+        let file_gid = metadata.gid();
+
+        // Use a different gid that's unlikely to match
+        let different_gid = if file_gid == 0 { 1 } else { 0 };
+
+        let filter = OwnerFilter {
+            uid: Check::Ignore,
+            gid: Check::Equal(different_gid),
+        };
+        assert!(!filter.matches(&metadata));
+    }
+
+    #[test]
+    fn test_matches_uid_noteq_matching() {
+        use std::os::unix::fs::MetadataExt;
+
+        let metadata = fs::metadata("src/filter/owner.rs").unwrap();
+        let file_uid = metadata.uid();
+
+        // Use a different uid
+        let different_uid = if file_uid == 0 { 1 } else { 0 };
+
+        let filter = OwnerFilter {
+            uid: Check::NotEq(different_uid),
+            gid: Check::Ignore,
+        };
+        assert!(filter.matches(&metadata));
+    }
+
+    #[test]
+    fn test_matches_uid_noteq_not_matching() {
+        use std::os::unix::fs::MetadataExt;
+
+        let metadata = fs::metadata("src/filter/owner.rs").unwrap();
+        let file_uid = metadata.uid();
+
+        let filter = OwnerFilter {
+            uid: Check::NotEq(file_uid),
+            gid: Check::Ignore,
+        };
+        assert!(!filter.matches(&metadata));
+    }
+
+    #[test]
+    fn test_matches_both_uid_gid_match() {
+        use std::os::unix::fs::MetadataExt;
+
+        let metadata = fs::metadata("src/filter/owner.rs").unwrap();
+        let file_uid = metadata.uid();
+        let file_gid = metadata.gid();
+
+        let filter = OwnerFilter {
+            uid: Check::Equal(file_uid),
+            gid: Check::Equal(file_gid),
+        };
+        assert!(filter.matches(&metadata));
+    }
+
+    #[test]
+    fn test_matches_uid_match_gid_mismatch() {
+        use std::os::unix::fs::MetadataExt;
+
+        let metadata = fs::metadata("src/filter/owner.rs").unwrap();
+        let file_uid = metadata.uid();
+        let file_gid = metadata.gid();
+
+        let different_gid = if file_gid == 0 { 1 } else { 0 };
+
+        let filter = OwnerFilter {
+            uid: Check::Equal(file_uid),
+            gid: Check::Equal(different_gid),
+        };
+        assert!(!filter.matches(&metadata));
+    }
+
+    #[test]
+    fn test_matches_uid_mismatch_gid_match() {
+        use std::os::unix::fs::MetadataExt;
+
+        let metadata = fs::metadata("src/filter/owner.rs").unwrap();
+        let file_uid = metadata.uid();
+        let file_gid = metadata.gid();
+
+        let different_uid = if file_uid == 0 { 1 } else { 0 };
+
+        let filter = OwnerFilter {
+            uid: Check::Equal(different_uid),
+            gid: Check::Equal(file_gid),
+        };
+        assert!(!filter.matches(&metadata));
+    }
+
+    // Additional tests for from_string edge cases
+    #[test]
+    fn test_from_string_zero_uid() {
+        let result = OwnerFilter::from_string("0").unwrap();
+        assert_eq!(result.uid, Check::Equal(0));
+        assert_eq!(result.gid, Check::Ignore);
+    }
+
+    #[test]
+    fn test_from_string_zero_gid() {
+        let result = OwnerFilter::from_string(":0").unwrap();
+        assert_eq!(result.uid, Check::Ignore);
+        assert_eq!(result.gid, Check::Equal(0));
+    }
+
+    #[test]
+    fn test_from_string_zero_both() {
+        let result = OwnerFilter::from_string("0:0").unwrap();
+        assert_eq!(result.uid, Check::Equal(0));
+        assert_eq!(result.gid, Check::Equal(0));
+    }
+
+    #[test]
+    fn test_from_string_max_u32_uid() {
+        let result = OwnerFilter::from_string("4294967295").unwrap();
+        assert_eq!(result.uid, Check::Equal(u32::MAX));
+        assert_eq!(result.gid, Check::Ignore);
+    }
+
+    #[test]
+    fn test_from_string_max_u32_gid() {
+        let result = OwnerFilter::from_string(":4294967295").unwrap();
+        assert_eq!(result.uid, Check::Ignore);
+        assert_eq!(result.gid, Check::Equal(u32::MAX));
+    }
+
+    #[test]
+    fn test_from_string_negated_zero_uid() {
+        let result = OwnerFilter::from_string("!0").unwrap();
+        assert_eq!(result.uid, Check::NotEq(0));
+        assert_eq!(result.gid, Check::Ignore);
+    }
+
+    #[test]
+    fn test_from_string_negated_zero_gid() {
+        let result = OwnerFilter::from_string(":!0").unwrap();
+        assert_eq!(result.uid, Check::Ignore);
+        assert_eq!(result.gid, Check::NotEq(0));
+    }
+
+    #[test]
+    fn test_from_string_large_uid_value() {
+        let result = OwnerFilter::from_string("1000000").unwrap();
+        assert_eq!(result.uid, Check::Equal(1000000));
+        assert_eq!(result.gid, Check::Ignore);
+    }
+
+    #[test]
+    fn test_from_string_large_gid_value() {
+        let result = OwnerFilter::from_string(":1000000").unwrap();
+        assert_eq!(result.uid, Check::Ignore);
+        assert_eq!(result.gid, Check::Equal(1000000));
+    }
+
+    #[test]
+    fn test_from_string_negated_trailing_colon() {
+        let result = OwnerFilter::from_string("!100:").unwrap();
+        assert_eq!(result.uid, Check::NotEq(100));
+        assert_eq!(result.gid, Check::Ignore);
+    }
+
+    #[test]
+    fn test_from_string_multiple_colons_error_message() {
+        let result = OwnerFilter::from_string("1:2:3");
+        assert!(result.is_err());
+        let err_msg = result.unwrap_err().to_string();
+        assert!(err_msg.contains("more than one ':'"));
+        assert!(err_msg.contains("1:2:3"));
+    }
+
+    #[test]
+    fn test_from_string_many_colons() {
+        let result = OwnerFilter::from_string("1:2:3:4:5");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_from_string_invalid_uid_format() {
+        let result = OwnerFilter::from_string("abc");
+        // Will fail if "abc" is not a valid user name
+        // This is system-dependent, so we just check it doesn't panic
+        let _ = result;
+    }
+
+    #[test]
+    fn test_from_string_invalid_gid_format() {
+        let result = OwnerFilter::from_string(":xyz");
+        // Will fail if "xyz" is not a valid group name
+        // This is system-dependent, so we just check it doesn't panic
+        let _ = result;
+    }
+
+    #[test]
+    fn test_from_string_negated_only_bang() {
+        let result = OwnerFilter::from_string("!");
+        // Should try to parse empty string after '!'
+        // This is system-dependent behavior
+        let _ = result;
+    }
+
+    #[test]
+    fn test_from_string_negated_gid_only_bang() {
+        let result = OwnerFilter::from_string(":!");
+        // Should try to parse empty string after '!'
+        // This is system-dependent behavior
+        let _ = result;
+    }
+
+    // Tests for OwnerFilter constant
+    #[test]
+    fn test_ignore_constant() {
+        assert_eq!(OwnerFilter::IGNORE.uid, Check::Ignore);
+        assert_eq!(OwnerFilter::IGNORE.gid, Check::Ignore);
+    }
+
+    // Tests for Check::parse method indirectly through from_string
+    #[test]
+    fn test_parse_empty_string_uid() {
+        // Empty uid part
+        let result = OwnerFilter::from_string(":100").unwrap();
+        assert_eq!(result.uid, Check::Ignore);
+        assert_eq!(result.gid, Check::Equal(100));
+    }
+
+    #[test]
+    fn test_parse_none_uid() {
+        // Missing uid part (only gid specified)
+        let result = OwnerFilter::from_string(":100").unwrap();
+        assert_eq!(result.uid, Check::Ignore);
+    }
+
+    // Test PartialEq and Eq traits for OwnerFilter
+    #[test]
+    fn test_owner_filter_equality() {
+        let f1 = OwnerFilter {
+            uid: Check::Equal(100),
+            gid: Check::Equal(200),
+        };
+        let f2 = OwnerFilter {
+            uid: Check::Equal(100),
+            gid: Check::Equal(200),
+        };
+        assert_eq!(f1, f2);
+    }
+
+    #[test]
+    fn test_owner_filter_inequality_uid() {
+        let f1 = OwnerFilter {
+            uid: Check::Equal(100),
+            gid: Check::Equal(200),
+        };
+        let f2 = OwnerFilter {
+            uid: Check::Equal(101),
+            gid: Check::Equal(200),
+        };
+        assert_ne!(f1, f2);
+    }
+
+    #[test]
+    fn test_owner_filter_inequality_gid() {
+        let f1 = OwnerFilter {
+            uid: Check::Equal(100),
+            gid: Check::Equal(200),
+        };
+        let f2 = OwnerFilter {
+            uid: Check::Equal(100),
+            gid: Check::Equal(201),
+        };
+        assert_ne!(f1, f2);
+    }
+
+    // Test Clone trait
+    #[test]
+    fn test_owner_filter_clone() {
+        let f1 = OwnerFilter {
+            uid: Check::Equal(100),
+            gid: Check::NotEq(200),
+        };
+        let f2 = f1.clone();
+        assert_eq!(f1, f2);
+    }
+
+    #[test]
+    fn test_check_clone() {
+        let c1 = Check::Equal(42u32);
+        let c2 = c1.clone();
+        assert_eq!(c1, c2);
+    }
+
+    // Test Debug trait
+    #[test]
+    fn test_owner_filter_debug() {
+        let filter = OwnerFilter {
+            uid: Check::Equal(100),
+            gid: Check::Ignore,
+        };
+        let debug_str = format!("{:?}", filter);
+        assert!(debug_str.contains("OwnerFilter"));
+    }
+
+    #[test]
+    fn test_check_debug() {
+        let check = Check::Equal(42u32);
+        let debug_str = format!("{:?}", check);
+        assert!(debug_str.contains("Equal"));
+    }
+}

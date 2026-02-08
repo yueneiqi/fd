@@ -217,3 +217,372 @@ mod tests {
         assert!(f.is_within(1000));
     }
 }
+
+#[cfg(test)]
+mod utgen_tests {
+    use super::*;
+
+    // ========== Tests for Equals variant ==========
+
+    #[test]
+    fn test_equals_parse_bytes() {
+        let filter = SizeFilter::from_string("100b").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(100));
+    }
+
+    #[test]
+    fn test_equals_parse_kilobytes() {
+        let filter = SizeFilter::from_string("5k").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(5000));
+    }
+
+    #[test]
+    fn test_equals_parse_kibibytes() {
+        let filter = SizeFilter::from_string("5ki").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(5120));
+    }
+
+    #[test]
+    fn test_equals_parse_megabytes() {
+        let filter = SizeFilter::from_string("2m").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(2_000_000));
+    }
+
+    #[test]
+    fn test_equals_parse_mebibytes() {
+        let filter = SizeFilter::from_string("2mi").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(2_097_152));
+    }
+
+    #[test]
+    fn test_equals_parse_gigabytes() {
+        let filter = SizeFilter::from_string("3g").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(3_000_000_000));
+    }
+
+    #[test]
+    fn test_equals_parse_gibibytes() {
+        let filter = SizeFilter::from_string("3gi").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(3_221_225_472));
+    }
+
+    #[test]
+    fn test_equals_parse_terabytes() {
+        let filter = SizeFilter::from_string("1t").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(1_000_000_000_000));
+    }
+
+    #[test]
+    fn test_equals_parse_tebibytes() {
+        let filter = SizeFilter::from_string("1ti").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(1_099_511_627_776));
+    }
+
+    #[test]
+    fn test_equals_parse_with_suffix_kb() {
+        let filter = SizeFilter::from_string("10kb").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(10_000));
+    }
+
+    #[test]
+    fn test_equals_parse_with_suffix_kib() {
+        let filter = SizeFilter::from_string("10kib").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(10_240));
+    }
+
+    #[test]
+    fn test_equals_parse_uppercase() {
+        let filter = SizeFilter::from_string("5MB").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(5_000_000));
+    }
+
+    #[test]
+    fn test_equals_parse_mixed_case() {
+        let filter = SizeFilter::from_string("5MiB").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(5_242_880));
+    }
+
+    // ========== Tests for is_within with Equals variant ==========
+
+    #[test]
+    fn test_is_within_equals_exact_match() {
+        let filter = SizeFilter::Equals(1000);
+        assert!(filter.is_within(1000));
+    }
+
+    #[test]
+    fn test_is_within_equals_smaller_value() {
+        let filter = SizeFilter::Equals(1000);
+        assert!(!filter.is_within(999));
+    }
+
+    #[test]
+    fn test_is_within_equals_larger_value() {
+        let filter = SizeFilter::Equals(1000);
+        assert!(!filter.is_within(1001));
+    }
+
+    #[test]
+    fn test_is_within_equals_zero() {
+        let filter = SizeFilter::Equals(0);
+        assert!(filter.is_within(0));
+        assert!(!filter.is_within(1));
+    }
+
+    // ========== Tests for is_within with Min variant ==========
+
+    #[test]
+    fn test_is_within_min_exact_boundary() {
+        let filter = SizeFilter::Min(5000);
+        assert!(filter.is_within(5000));
+    }
+
+    #[test]
+    fn test_is_within_min_above_boundary() {
+        let filter = SizeFilter::Min(5000);
+        assert!(filter.is_within(10_000));
+    }
+
+    #[test]
+    fn test_is_within_min_below_boundary() {
+        let filter = SizeFilter::Min(5000);
+        assert!(!filter.is_within(4999));
+    }
+
+    #[test]
+    fn test_is_within_min_zero_limit() {
+        let filter = SizeFilter::Min(0);
+        assert!(filter.is_within(0));
+        assert!(filter.is_within(1));
+        assert!(filter.is_within(u64::MAX));
+    }
+
+    #[test]
+    fn test_is_within_min_max_value() {
+        let filter = SizeFilter::Min(u64::MAX);
+        assert!(filter.is_within(u64::MAX));
+        assert!(!filter.is_within(u64::MAX - 1));
+    }
+
+    // ========== Tests for is_within with Max variant ==========
+
+    #[test]
+    fn test_is_within_max_exact_boundary() {
+        let filter = SizeFilter::Max(5000);
+        assert!(filter.is_within(5000));
+    }
+
+    #[test]
+    fn test_is_within_max_below_boundary() {
+        let filter = SizeFilter::Max(5000);
+        assert!(filter.is_within(1000));
+    }
+
+    #[test]
+    fn test_is_within_max_above_boundary() {
+        let filter = SizeFilter::Max(5000);
+        assert!(!filter.is_within(5001));
+    }
+
+    #[test]
+    fn test_is_within_max_zero_limit() {
+        let filter = SizeFilter::Max(0);
+        assert!(filter.is_within(0));
+        assert!(!filter.is_within(1));
+    }
+
+    #[test]
+    fn test_is_within_max_max_value() {
+        let filter = SizeFilter::Max(u64::MAX);
+        assert!(filter.is_within(0));
+        assert!(filter.is_within(u64::MAX));
+        assert!(filter.is_within(u64::MAX / 2));
+    }
+
+    // ========== Edge case tests for parsing ==========
+
+    #[test]
+    fn test_parse_zero_bytes() {
+        let filter = SizeFilter::from_string("0b").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(0));
+    }
+
+    #[test]
+    fn test_parse_zero_with_plus() {
+        let filter = SizeFilter::from_string("+0b").unwrap();
+        assert_eq!(filter, SizeFilter::Min(0));
+    }
+
+    #[test]
+    fn test_parse_zero_with_minus() {
+        let filter = SizeFilter::from_string("-0b").unwrap();
+        assert_eq!(filter, SizeFilter::Max(0));
+    }
+
+    #[test]
+    fn test_parse_large_number() {
+        let filter = SizeFilter::from_string("999999b").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(999999));
+    }
+
+    #[test]
+    fn test_parse_multiple_digits_with_units() {
+        let filter = SizeFilter::from_string("+12345k").unwrap();
+        assert_eq!(filter, SizeFilter::Min(12_345_000));
+    }
+
+    // ========== Additional error case tests ==========
+
+    #[test]
+    fn test_parse_error_empty_string() {
+        let result = SizeFilter::from_string("");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_parse_error_only_plus() {
+        let result = SizeFilter::from_string("+");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_parse_error_only_minus() {
+        let result = SizeFilter::from_string("-");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_parse_error_negative_number() {
+        let result = SizeFilter::from_string("--5k");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_parse_error_double_plus() {
+        let result = SizeFilter::from_string("++5k");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_parse_error_spaces() {
+        let result = SizeFilter::from_string("+ 5k");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_parse_error_decimal() {
+        let result = SizeFilter::from_string("5.5k");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_parse_error_invalid_suffix_x() {
+        let result = SizeFilter::from_string("+5x");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_parse_error_invalid_suffix_kb_extra() {
+        let result = SizeFilter::from_string("+5kbx");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_parse_error_no_number_just_unit() {
+        let result = SizeFilter::from_string("kb");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_parse_error_mixed_symbols() {
+        let result = SizeFilter::from_string("+-5k");
+        assert!(result.is_err());
+    }
+
+    // ========== Test various unit abbreviations edge cases ==========
+
+    #[test]
+    fn test_parse_single_letter_k() {
+        let filter = SizeFilter::from_string("1k").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(1000));
+    }
+
+    #[test]
+    fn test_parse_single_letter_m() {
+        let filter = SizeFilter::from_string("1m").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(1_000_000));
+    }
+
+    #[test]
+    fn test_parse_single_letter_g() {
+        let filter = SizeFilter::from_string("1g").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(1_000_000_000));
+    }
+
+    #[test]
+    fn test_parse_single_letter_t() {
+        let filter = SizeFilter::from_string("1t").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(1_000_000_000_000));
+    }
+
+    #[test]
+    fn test_parse_two_letter_ki() {
+        let filter = SizeFilter::from_string("1ki").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(1024));
+    }
+
+    #[test]
+    fn test_parse_two_letter_mi() {
+        let filter = SizeFilter::from_string("1mi").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(1_048_576));
+    }
+
+    #[test]
+    fn test_parse_two_letter_gi() {
+        let filter = SizeFilter::from_string("1gi").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(1_073_741_824));
+    }
+
+    #[test]
+    fn test_parse_two_letter_ti() {
+        let filter = SizeFilter::from_string("1ti").unwrap();
+        assert_eq!(filter, SizeFilter::Equals(1_099_511_627_776));
+    }
+
+    // ========== Clone and Debug trait tests ==========
+
+    #[test]
+    fn test_size_filter_clone() {
+        let filter1 = SizeFilter::Min(1000);
+        let filter2 = filter1.clone();
+        assert_eq!(filter1, filter2);
+    }
+
+    #[test]
+    fn test_size_filter_debug() {
+        let filter = SizeFilter::Max(5000);
+        let debug_str = format!("{:?}", filter);
+        assert!(debug_str.contains("Max"));
+        assert!(debug_str.contains("5000"));
+    }
+
+    #[test]
+    fn test_size_filter_partial_eq() {
+        let filter1 = SizeFilter::Min(1000);
+        let filter2 = SizeFilter::Min(1000);
+        let filter3 = SizeFilter::Min(2000);
+        assert_eq!(filter1, filter2);
+        assert_ne!(filter1, filter3);
+    }
+
+    // ========== Test from_string error messages ==========
+
+    #[test]
+    fn test_from_string_error_message() {
+        let result = SizeFilter::from_string("invalid");
+        assert!(result.is_err());
+        let err_msg = format!("{}", result.unwrap_err());
+        assert!(err_msg.contains("invalid"));
+        assert!(err_msg.contains("not a valid size constraint"));
+    }
+}

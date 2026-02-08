@@ -471,3 +471,362 @@ mod tests {
         //check!("//server/share/path", "##server#share#path");
     }
 }
+
+#[cfg(test)]
+mod utgen_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    // ExecutionMode tests
+    #[test]
+    fn test_execution_mode_equality() {
+        assert_eq!(ExecutionMode::OneByOne, ExecutionMode::OneByOne);
+        assert_eq!(ExecutionMode::Batch, ExecutionMode::Batch);
+        assert_ne!(ExecutionMode::OneByOne, ExecutionMode::Batch);
+    }
+
+    #[test]
+    fn test_execution_mode_debug() {
+        let mode = ExecutionMode::OneByOne;
+        assert_eq!(format!("{:?}", mode), "OneByOne");
+        let mode = ExecutionMode::Batch;
+        assert_eq!(format!("{:?}", mode), "Batch");
+    }
+
+    #[test]
+    fn test_execution_mode_clone_copy() {
+        let mode1 = ExecutionMode::OneByOne;
+        let mode2 = mode1;
+        assert_eq!(mode1, mode2);
+    }
+
+    // CommandSet tests
+    #[test]
+    fn test_commandset_new_simple() {
+        let result = CommandSet::new(vec![vec!["echo", "test"]]);
+        assert!(result.is_ok());
+        let cmd_set = result.unwrap();
+        assert_eq!(cmd_set.mode, ExecutionMode::OneByOne);
+        assert_eq!(cmd_set.commands.len(), 1);
+    }
+
+    #[test]
+    fn test_commandset_new_multiple_commands() {
+        let result = CommandSet::new(vec![vec!["echo", "test"], vec!["cat", "file"]]);
+        assert!(result.is_ok());
+        let cmd_set = result.unwrap();
+        assert_eq!(cmd_set.commands.len(), 2);
+    }
+
+    #[test]
+    fn test_commandset_new_with_placeholder() {
+        let result = CommandSet::new(vec![vec!["echo", "{}"]]);
+        assert!(result.is_ok());
+        let cmd_set = result.unwrap();
+        assert_eq!(cmd_set.mode, ExecutionMode::OneByOne);
+    }
+
+    #[test]
+    fn test_commandset_new_batch_simple() {
+        let result = CommandSet::new_batch(vec![vec!["echo", "{}"]]);
+        assert!(result.is_ok());
+        let cmd_set = result.unwrap();
+        assert_eq!(cmd_set.mode, ExecutionMode::Batch);
+    }
+
+    #[test]
+    fn test_commandset_new_batch_with_placeholder_in_first_arg() {
+        let result = CommandSet::new_batch(vec![vec!["{}", "arg"]]);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("First argument"));
+    }
+
+    #[test]
+    fn test_commandset_new_batch_multiple_placeholders() {
+        let result = CommandSet::new_batch(vec![vec!["echo", "{}", "{}"]]);
+        assert!(result.is_err());
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("Only one placeholder"));
+    }
+
+    #[test]
+    fn test_commandset_new_batch_multiple_token_types() {
+        let result = CommandSet::new_batch(vec![vec!["echo", "{}", "{.}"]]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_commandset_in_batch_mode_true() {
+        let cmd_set = CommandSet::new_batch(vec![vec!["echo", "{}"]]).unwrap();
+        assert!(cmd_set.in_batch_mode());
+    }
+
+    #[test]
+    fn test_commandset_in_batch_mode_false() {
+        let cmd_set = CommandSet::new(vec![vec!["echo", "test"]]).unwrap();
+        assert!(!cmd_set.in_batch_mode());
+    }
+
+    #[test]
+    fn test_commandset_equality() {
+        let cmd1 = CommandSet::new(vec![vec!["echo", "test"]]).unwrap();
+        let cmd2 = CommandSet::new(vec![vec!["echo", "test"]]).unwrap();
+        assert_eq!(cmd1, cmd2);
+    }
+
+    #[test]
+    fn test_commandset_debug() {
+        let cmd_set = CommandSet::new(vec![vec!["echo"]]).unwrap();
+        let debug_str = format!("{:?}", cmd_set);
+        assert!(debug_str.contains("CommandSet"));
+    }
+
+    // CommandTemplate tests
+    #[test]
+    fn test_commandtemplate_new_single_arg() {
+        let result = CommandTemplate::new(vec!["echo"]);
+        assert!(result.is_ok());
+        let template = result.unwrap();
+        assert_eq!(template.args.len(), 2); // echo + implicit placeholder
+    }
+
+    #[test]
+    fn test_commandtemplate_new_with_explicit_placeholder() {
+        let result = CommandTemplate::new(vec!["echo", "{}"]);
+        assert!(result.is_ok());
+        let template = result.unwrap();
+        assert_eq!(template.args.len(), 2);
+    }
+
+    #[test]
+    fn test_commandtemplate_new_empty_args() {
+        let result = CommandTemplate::new::<Vec<&str>, &str>(vec![]);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("No executable"));
+    }
+
+    #[test]
+    fn test_commandtemplate_number_of_tokens_none() {
+        let template = CommandTemplate {
+            args: vec![
+                FormatTemplate::Text("echo".into()),
+                FormatTemplate::Text("hello".into()),
+            ],
+        };
+        assert_eq!(template.number_of_tokens(), 0);
+    }
+
+    #[test]
+    fn test_commandtemplate_number_of_tokens_one() {
+        let template = CommandTemplate {
+            args: vec![
+                FormatTemplate::Text("echo".into()),
+                FormatTemplate::Tokens(vec![Token::Placeholder]),
+            ],
+        };
+        assert_eq!(template.number_of_tokens(), 1);
+    }
+
+    #[test]
+    fn test_commandtemplate_number_of_tokens_multiple() {
+        let template = CommandTemplate {
+            args: vec![
+                FormatTemplate::Text("cp".into()),
+                FormatTemplate::Tokens(vec![Token::Placeholder]),
+                FormatTemplate::Tokens(vec![Token::Basename]),
+            ],
+        };
+        assert_eq!(template.number_of_tokens(), 2);
+    }
+
+    #[test]
+    fn test_commandtemplate_number_of_tokens_mixed() {
+        let template = CommandTemplate {
+            args: vec![
+                FormatTemplate::Text("echo".into()),
+                FormatTemplate::Tokens(vec![Token::Placeholder]),
+                FormatTemplate::Text("text".into()),
+                FormatTemplate::Tokens(vec![Token::NoExt]),
+            ],
+        };
+        assert_eq!(template.number_of_tokens(), 2);
+    }
+
+    #[test]
+    fn test_commandtemplate_generate_simple() {
+        let template = CommandTemplate::new(vec!["echo", "test"]).unwrap();
+        let path = Path::new("file.txt");
+        let result = template.generate(path, None);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_commandtemplate_generate_with_placeholder() {
+        let template = CommandTemplate::new(vec!["echo", "{}"]).unwrap();
+        let path = Path::new("file.txt");
+        let result = template.generate(path, None);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_commandtemplate_generate_with_separator() {
+        let template = CommandTemplate::new(vec!["echo", "{}"]).unwrap();
+        let path = Path::new("dir/file.txt");
+        let result = template.generate(path, Some("#"));
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_commandtemplate_equality() {
+        let t1 = CommandTemplate::new(vec!["echo", "test"]).unwrap();
+        let t2 = CommandTemplate::new(vec!["echo", "test"]).unwrap();
+        assert_eq!(t1, t2);
+    }
+
+    #[test]
+    fn test_commandtemplate_inequality() {
+        let t1 = CommandTemplate::new(vec!["echo", "test1"]).unwrap();
+        let t2 = CommandTemplate::new(vec!["echo", "test2"]).unwrap();
+        assert_ne!(t1, t2);
+    }
+
+    #[test]
+    fn test_commandtemplate_clone() {
+        let t1 = CommandTemplate::new(vec!["echo", "test"]).unwrap();
+        let t2 = t1.clone();
+        assert_eq!(t1, t2);
+    }
+
+    #[test]
+    fn test_commandtemplate_debug() {
+        let template = CommandTemplate::new(vec!["echo"]).unwrap();
+        let debug_str = format!("{:?}", template);
+        assert!(debug_str.contains("CommandTemplate"));
+    }
+
+    // CommandBuilder tests
+    #[test]
+    fn test_commandbuilder_new() {
+        let template = CommandTemplate::new(vec!["echo", "{}"]).unwrap();
+        let result = CommandBuilder::new(&template, 100);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_commandbuilder_new_with_limit() {
+        let template = CommandTemplate::new(vec!["echo", "{}"]).unwrap();
+        let result = CommandBuilder::new(&template, 10);
+        assert!(result.is_ok());
+        let builder = result.unwrap();
+        assert_eq!(builder.limit, 10);
+        assert_eq!(builder.count, 0);
+    }
+
+    #[test]
+    fn test_commandbuilder_exit_code_initial() {
+        let template = CommandTemplate::new(vec!["echo", "{}"]).unwrap();
+        let builder = CommandBuilder::new(&template, 100).unwrap();
+        assert_eq!(builder.exit_code(), ExitCode::Success);
+    }
+
+    #[test]
+    fn test_commandbuilder_new_with_post_args() {
+        let template = CommandTemplate::new(vec!["echo", "{}", "suffix"]).unwrap();
+        let result = CommandBuilder::new(&template, 100);
+        assert!(result.is_ok());
+        let builder = result.unwrap();
+        assert_eq!(builder.post_args.len(), 1);
+    }
+
+    #[test]
+    fn test_commandbuilder_new_with_pre_args() {
+        let template = CommandTemplate::new(vec!["echo", "-n", "{}"]).unwrap();
+        let result = CommandBuilder::new(&template, 100);
+        assert!(result.is_ok());
+        let builder = result.unwrap();
+        assert_eq!(builder.pre_args.len(), 2); // echo, -n
+    }
+
+    #[test]
+    fn test_commandbuilder_new_command() {
+        let args = vec![OsString::from("echo")];
+        let result = CommandBuilder::new_command(&args);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_commandbuilder_new_command_with_args() {
+        let args = vec![OsString::from("echo"), OsString::from("-n")];
+        let result = CommandBuilder::new_command(&args);
+        assert!(result.is_ok());
+    }
+
+    // Edge case tests
+    #[test]
+    fn test_commandset_new_with_mixed_tokens() {
+        let result = CommandSet::new(vec![vec!["echo", "{}", "{.}", "{/}"]]);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_commandset_clone() {
+        let cmd1 = CommandSet::new(vec![vec!["echo", "test"]]).unwrap();
+        let cmd2 = cmd1.clone();
+        assert_eq!(cmd1, cmd2);
+    }
+
+    #[test]
+    fn test_commandtemplate_new_with_all_token_types() {
+        let result = CommandTemplate::new(vec!["echo", "{}", "{.}", "{/}", "{//}", "{/.}"]);
+        assert!(result.is_ok());
+        let template = result.unwrap();
+        assert_eq!(template.number_of_tokens(), 5);
+    }
+
+    #[test]
+    fn test_commandtemplate_new_text_only() {
+        let result = CommandTemplate::new(vec!["echo", "plain", "text"]);
+        assert!(result.is_ok());
+        let template = result.unwrap();
+        assert_eq!(template.args.len(), 4); // echo, plain, text, implicit placeholder
+    }
+
+    #[test]
+    fn test_commandset_execute_batch_empty_paths() {
+        let cmd_set = CommandSet::new_batch(vec![vec!["echo", "{}"]]).unwrap();
+        let paths: Vec<PathBuf> = vec![];
+        let exit_code = cmd_set.execute_batch(paths.into_iter(), 100, None);
+        assert_eq!(exit_code, ExitCode::Success);
+    }
+
+    #[test]
+    fn test_commandset_new_batch_no_placeholder() {
+        let result = CommandSet::new_batch(vec![vec!["echo", "test"]]);
+        assert!(result.is_ok()); // Should add implicit placeholder
+    }
+
+    #[test]
+    fn test_commandtemplate_with_escaped_braces() {
+        let result = CommandTemplate::new(vec!["echo", "{{}}"]);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_commandbuilder_with_zero_limit() {
+        let template = CommandTemplate::new(vec!["echo", "{}"]).unwrap();
+        let result = CommandBuilder::new(&template, 0);
+        assert!(result.is_ok());
+        let builder = result.unwrap();
+        assert_eq!(builder.limit, 0);
+    }
+
+    #[test]
+    fn test_commandset_new_multiple_empty_check() {
+        let result = CommandSet::new(vec![vec!["echo"], vec!["cat"], vec!["ls"]]);
+        assert!(result.is_ok());
+        let cmd_set = result.unwrap();
+        assert_eq!(cmd_set.commands.len(), 3);
+    }
+}
